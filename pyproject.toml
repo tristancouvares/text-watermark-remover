@@ -1,0 +1,63 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "text-watermark-remover"
+version = "0.2.3"
+description = "Quality-gated LLM rewriter with optional paper-style research attack (arXiv:2311.04378). Verification requires a detector."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "Text Watermark Remover Contributors" }]
+keywords = [
+  "watermark",
+  "llm",
+  "paraphrase",
+  "text",
+  "ai",
+  "nlp",
+  "security",
+]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: Text Processing",
+]
+dependencies = [
+  "openai>=1.40.0",
+  "python-dotenv>=1.0.0",
+  "rich>=13.7.0",
+  "typer>=0.12.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0.0",
+  "pytest-cov>=5.0.0",
+]
+
+[project.scripts]
+watermark-remove = "watermark_remover.cli:app"
+text-watermark-remover = "watermark_remover.cli:app"
+
+[project.urls]
+Homepage = "https://github.com/tristancouvares/text-watermark-remover"
+Documentation = "https://github.com/tristancouvares/text-watermark-remover#readme"
+Issues = "https://github.com/tristancouvares/text-watermark-remover/issues"
+Paper = "https://arxiv.org/abs/2311.04378"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

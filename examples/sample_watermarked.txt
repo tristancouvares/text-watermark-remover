@@ -1,0 +1,18 @@
+Statistical watermarking schemes for language models plant a detectable signal
+in the token distribution of generated text. A typical approach boosts a
+pseudorandom "green list" of tokens at each decoding step so that a detector
+with the secret key can reject the null hypothesis that the text was written
+without that bias.
+
+Strong watermarking would require that no efficient adversary can remove the
+signal without degrading quality. Zhang, Edelman, Francati, Venturi, Ateniese,
+and Barak argue this is impossible under natural assumptions: if an attacker
+can perturb outputs while checking quality, a random walk on the high-quality
+set mixes into the much larger non-watermarked region.
+
+In practice, that means a dedicated sit-on-top remover is realistic. Feed public
+text through one or more paraphrasers, keep only meaning-preserving candidates,
+and iterate until the local token statistics no longer carry the watermark.
+The residual frictions—voice shift, compute cost, occasional semantic drift on
+technical prose, and the need to chunk long documents—are engineering concerns,
+not fundamental barriers.

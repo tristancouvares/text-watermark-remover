@@ -1,6 +1,6 @@
 # text-watermark-remover
 
-**Status: research / alpha v0.2.3 — not a verified watermark product.**
+**Status: research / alpha v0.3.0 — not a verified watermark product.**
 
 A quality-gated LLM **rewriting** toolkit with an optional research mode inspired by:
 
@@ -17,6 +17,31 @@ A quality-gated LLM **rewriting** toolkit with an optional research mode inspire
 
 Without a detector, `RemovalResult.verification_status` is always **`unverified`**.  
 `changed=True` only means the string differs. Output is named **`rewritten`**, not “cleaned.”
+
+---
+
+## Web quick mode
+
+Version 0.3.0 adds the responsive **Signal Shift** web interface under [`site/`](site/).
+It provides a bounded, one-pass rewrite followed by an independent structured
+fidelity check. The server recomputes the overall score, rejects malformed or
+weak candidates, applies per-user rate limits, keeps the xAI credential on the
+server, and does not store source or rewritten text.
+
+The web path is deliberately labeled **quick mode**. It is not the full paper
+walk and always reports results as `unverified`; use the Python CLI with a real
+detector for before/after verification and research-oriented paper mode.
+
+To run it locally:
+
+```bash
+cd site
+npm install
+npm run dev
+```
+
+Production runtime requires `XAI_API_KEY`, `RATE_LIMIT_SALT`, and the Sites D1
+binding declared in [`site/.openai/hosting.json`](site/.openai/hosting.json).
 
 ---
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "text-watermark-remover"
-version = "0.2.3"
+version = "0.3.0"
 description = "Quality-gated LLM rewriter with optional paper-style research attack (arXiv:2311.04378). Verification requires a detector."
 readme = "README.md"
 license = { text = "MIT" }

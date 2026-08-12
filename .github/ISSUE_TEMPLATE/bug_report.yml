@@ -1,0 +1,35 @@
+name: Bug report
+description: Report a reproducible problem without sharing private source text or keys.
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Do not paste API keys, watermark keys, confidential prompts, or private documents.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      placeholder: watermark-remove --version
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Provider
+      options: [local, xai, custom, dry-run]
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Use synthetic text and redact paths, hostnames, and credentials.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true

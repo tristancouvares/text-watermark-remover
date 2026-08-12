@@ -24,11 +24,12 @@ from .detectors import (
     NullDetector,
     UnigramDetectorAdapter,
     VerificationStatus,
+    load_huggingface_tokenizer,
     verification_from_pair,
 )
 from .pipeline import RemovalResult, WatermarkRemover
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 __all__ = [
     "Intensity",
     "PipelineMode",
@@ -45,5 +46,6 @@ __all__ = [
     "KGWDetectorAdapter",
     "UnigramDetectorAdapter",
     "ExpDetectorAdapter",
+    "load_huggingface_tokenizer",
     "__version__",
 ]

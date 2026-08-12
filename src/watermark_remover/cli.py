@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -14,10 +15,13 @@ from rich.panel import Panel
 from rich.table import Table
 
 from . import __version__
+from .benchmark import STRATEGIES, load_detector_config, read_cases, run_benchmark
 from .client import ProviderKeyError, ProviderRequestError, load_dotenv_if_present
-from .config import Intensity, PipelineMode, RemoverConfig
+from .config import Intensity, PipelineMode, Provider, RemoverConfig
 from .detectors import MockZScoreDetector, VerificationStatus
+from .local_app import local_provider_status, serve_local_app
 from .pipeline import WatermarkRemover
+from .unicode_inspect import inspect_unicode, sanitize_unicode
 
 app = typer.Typer(
     name="watermark-remove",
@@ -27,8 +31,8 @@ app = typer.Typer(
         "Without a detector, this tool ONLY rewrites text — it does not "
         "verify that any watermark was removed. verification_status will be "
         "'unverified'. verified_removed requires before=watermarked AND after=clear.\n\n"
-        "PRIVACY: live mode sends document and prompt content to api.x.ai. "
-        "Use --dry-run for local mocks with no API calls."
+        "PRIVACY: provider=local uses a loopback model with no API key. "
+        "provider=xai sends content to api.x.ai. --dry-run makes no API calls."
     ),
     add_completion=False,
     no_args_is_help=True,
@@ -111,7 +115,28 @@ def rewrite_cmd(
         max=1.0,
         help="Paper gate: accept if Q(x,y') >= baseline - this value.",
     ),
-    model: str = typer.Option("grok-4.5", "--model", "-m", help="xAI model id."),
+    provider: Provider = typer.Option(
+        Provider.XAI,
+        "--provider",
+        help="local (Ollama/loopback) | xai | custom.",
+        case_sensitive=False,
+    ),
+    base_url: Optional[str] = typer.Option(
+        None,
+        "--base-url",
+        help="Endpoint override. local permits HTTP only on loopback; remote endpoints require HTTPS.",
+    ),
+    api_key_env: Optional[str] = typer.Option(
+        None,
+        "--api-key-env",
+        help="Credential environment variable for provider=custom only.",
+    ),
+    model: Optional[str] = typer.Option(
+        None,
+        "--model",
+        "-m",
+        help="Model id (default: llama3.2 local; grok-4.5 xAI).",
+    ),
     prompt: Optional[str] = typer.Option(
         None,
         "--prompt",
@@ -130,6 +155,14 @@ def rewrite_cmd(
         False,
         "--mock-detector",
         help="Attach the toy MockZScoreDetector (for plumbing demos only — not a real scheme).",
+    ),
+    detector_config: Optional[Path] = typer.Option(
+        None,
+        "--detector-config",
+        exists=True,
+        dir_okay=False,
+        readable=True,
+        help="JSON config for a keyed KGW, Unigram, or EXP detector.",
     ),
     force: bool = typer.Option(
         False,
@@ -166,6 +199,9 @@ def rewrite_cmd(
     try:
         config = RemoverConfig(
             mode=mode,
+            provider=provider,
+            base_url=base_url,
+            api_key_env=api_key_env,
             model=model,
             intensity=intensity,
             target_accepted_steps=target_accepted,
@@ -181,7 +217,22 @@ def rewrite_cmd(
         console.print(f"[red]Config error: {exc}[/red]")
         raise typer.Exit(code=2) from exc
 
-    detector = MockZScoreDetector() if use_mock_detector else None
+    if use_mock_detector and detector_config is not None:
+        console.print("[red]Pass only one of --mock-detector or --detector-config.[/red]")
+        raise typer.Exit(code=2)
+    try:
+        detector = (
+            MockZScoreDetector()
+            if use_mock_detector
+            else load_detector_config(detector_config) if detector_config is not None else None
+        )
+    except Exception as exc:
+        _print_failure(
+            exc,
+            prefix="Detector initialization failed",
+            debug_sensitive_errors=debug_sensitive_errors,
+        )
+        raise typer.Exit(code=2) from exc
 
     try:
         remover = WatermarkRemover(config, detector=detector)
@@ -201,7 +252,7 @@ def rewrite_cmd(
         console.print(
             Panel.fit(
                 f"[bold]text-watermark-remover[/bold] v{__version__}\n"
-                f"mode={mode.value} model={model}\n"
+                f"mode={mode.value} provider={provider.value} model={config.model}\n"
                 f"target_accepted={target_accepted} max_proposals={max_proposals}\n"
                 f"detector={'mock_zscore' if detector else 'none (unverified)'}\n"
                 f"dry_run={dry_run}",
@@ -214,10 +265,15 @@ def rewrite_cmd(
                 "[yellow]No detector attached — output is rewritten text only; "
                 "verification_status=unverified.[/yellow]"
             )
-        if not dry_run:
+        if not dry_run and provider == Provider.XAI:
             console.print(
                 "[yellow]Privacy: live mode sends document text, prompts, context, and "
                 "candidates to api.x.ai, potentially multiple times.[/yellow]"
+            )
+        elif not dry_run and provider == Provider.LOCAL:
+            console.print(
+                "[green]Privacy: requests are restricted to a loopback model endpoint; "
+                "no API key is used.[/green]"
             )
 
     try:
@@ -277,12 +333,194 @@ def info_cmd() -> None:
             "• paper — fixed local span infills (char-offset splice); requires prompt x;\n"
             "  global-state walk; accept when Q(x,y') >= Q(x,y) - degradation\n\n"
             "[bold]Privacy[/bold]\n"
-            "Live mode sends document and prompt content to api.x.ai.\n"
+            "provider=local uses Ollama or another loopback OpenAI-compatible server\n"
+            "without an API key. provider=xai sends content to api.x.ai.\n"
             "--dry-run uses local mocks and makes no API calls.",
             title=f"text-watermark-remover {__version__}",
             border_style="blue",
         )
     )
+
+
+@app.command("app")
+def local_app_cmd(
+    model: str = typer.Option("llama3.2", "--model", "-m", help="Installed Ollama model."),
+    base_url: str = typer.Option(
+        "http://127.0.0.1:11434/v1",
+        "--base-url",
+        help="Loopback OpenAI-compatible endpoint.",
+    ),
+    port: int = typer.Option(0, "--port", min=0, max=65535, help="UI port; 0 chooses a free port."),
+    open_browser: bool = typer.Option(True, "--open/--no-open", help="Open the local UI in a browser."),
+) -> None:
+    """Open the no-key, local-only browser interface."""
+    # Validate the endpoint before starting a server. This prevents the local UI
+    # from becoming a proxy to a remote or lookalike host.
+    RemoverConfig(provider=Provider.LOCAL, model=model, base_url=base_url, dry_run=True)
+    serve_local_app(base_url=base_url, model=model, port=port, open_browser=open_browser)
+
+
+@app.command("doctor")
+def doctor_cmd(
+    model: str = typer.Option("llama3.2", "--model", "-m"),
+    base_url: str = typer.Option("http://127.0.0.1:11434/v1", "--base-url"),
+) -> None:
+    """Check whether the local model server and requested model are ready."""
+    try:
+        RemoverConfig(provider=Provider.LOCAL, model=model, base_url=base_url, dry_run=True)
+    except ValueError as exc:
+        console.print(f"[red]Unsafe local endpoint: {exc}[/red]")
+        raise typer.Exit(code=2) from exc
+    status = local_provider_status(base_url, model)
+    if not status["reachable"]:
+        console.print("[red]Ollama is not reachable.[/red] Start the Ollama app or run: ollama serve")
+        raise typer.Exit(code=1)
+    if not status["model_available"]:
+        console.print(f"[yellow]Connected, but {model!r} is missing.[/yellow] Run: ollama pull {model}")
+        raise typer.Exit(code=1)
+    console.print(f"[green]Ready.[/green] Local model {model!r} is available; no API key is needed.")
+
+
+@app.command("inspect-unicode")
+def inspect_unicode_cmd(
+    input_path: Optional[Path] = typer.Option(
+        None, "--input", "-i", exists=True, dir_okay=False, readable=True,
+    ),
+    output_path: Optional[Path] = typer.Option(None, "--output", "-o"),
+    text: Optional[str] = typer.Option(None, "--text", "-t"),
+    as_json: bool = typer.Option(False, "--json", help="Print the report as JSON."),
+    strip_suspicious: bool = typer.Option(
+        False,
+        "--strip-suspicious",
+        help="Remove only high-confidence invisible carriers; never enabled by default.",
+    ),
+    include_contextual: bool = typer.Option(
+        False,
+        "--include-contextual",
+        help="Also remove joiners, variation selectors, and bidi controls; may change meaning/display.",
+    ),
+    normalize_spaces: bool = typer.Option(
+        False,
+        "--normalize-spaces",
+        help="Replace unusual Unicode spaces with ASCII spaces.",
+    ),
+    force: bool = typer.Option(False, "--force", "-f"),
+) -> None:
+    """Report unusual Unicode; modify text only with explicit destructive flags."""
+    source = _read_input(input_path=input_path, text=text)
+    findings = inspect_unicode(source)
+    destructive = strip_suspicious or include_contextual or normalize_spaces
+    if destructive and as_json and output_path is None:
+        console.print("[red]Use --output when combining --json with normalization flags.[/red]")
+        raise typer.Exit(code=2)
+
+    if as_json:
+        typer.echo(json.dumps([item.as_dict() for item in findings], indent=2, ensure_ascii=False))
+    else:
+        table = Table(title="Unicode inspection", show_header=True, header_style="bold")
+        table.add_column("Index", justify="right")
+        table.add_column("Code point")
+        table.add_column("Risk")
+        table.add_column("Category")
+        table.add_column("Name")
+        for item in findings:
+            table.add_row(str(item.index), item.codepoint, item.risk, item.category, item.name)
+        console.print(table)
+        message = (
+            f"[cyan]{len(findings)} noteworthy character(s).[/cyan] Inspection made no changes."
+            if not destructive
+            else f"[yellow]{len(findings)} noteworthy character(s); explicit normalization requested.[/yellow]"
+        )
+        console.print(message)
+
+    if not destructive:
+        return
+    cleaned = sanitize_unicode(
+        source,
+        strip_suspicious=strip_suspicious,
+        include_contextual=include_contextual,
+        normalize_spaces=normalize_spaces,
+    )
+    if output_path:
+        if input_path is not None and output_path.resolve() == input_path.resolve():
+            console.print("[red]Refusing to overwrite input file in place.[/red]")
+            raise typer.Exit(code=4)
+        if output_path.exists() and not force:
+            console.print(f"[red]Output exists: {output_path}. Pass --force to overwrite.[/red]")
+            raise typer.Exit(code=4)
+        _atomic_write(output_path, cleaned)
+        console.print(f"[green]Wrote normalized text[/green] {output_path}")
+    elif not as_json:
+        sys.stdout.write(cleaned)
+        if not cleaned.endswith("\n"):
+            sys.stdout.write("\n")
+
+
+@app.command("benchmark")
+def benchmark_cmd(
+    input_path: Path = typer.Option(
+        ..., "--input", "-i", exists=True, dir_okay=False, readable=True,
+        help="JSONL cases with id, text, and prompt (prompt required for paper).",
+    ),
+    detector_config: Path = typer.Option(
+        ..., "--detector-config", exists=True, dir_okay=False, readable=True,
+    ),
+    output_path: Path = typer.Option(..., "--output", "-o", help="Benchmark JSON output."),
+    strategies: str = typer.Option(
+        ",".join(STRATEGIES),
+        "--strategies",
+        help="Comma-separated: paper,paraphrase,backtranslation,structural.",
+    ),
+    seeds: str = typer.Option("0,1,2", "--seeds", help="Comma-separated integer seeds."),
+    provider: Provider = typer.Option(Provider.LOCAL, "--provider", case_sensitive=False),
+    base_url: Optional[str] = typer.Option(None, "--base-url"),
+    api_key_env: Optional[str] = typer.Option(None, "--api-key-env"),
+    model: Optional[str] = typer.Option(None, "--model", "-m"),
+    target_accepted: int = typer.Option(8, "--target-accepted", min=1, max=500),
+    max_proposals: int = typer.Option(64, "--max-proposals", min=1, max=5000),
+    input_price_per_million: float = typer.Option(0.0, "--input-price-per-million", min=0.0),
+    output_price_per_million: float = typer.Option(0.0, "--output-price-per-million", min=0.0),
+    force: bool = typer.Option(False, "--force", "-f"),
+) -> None:
+    """Compare paper mode with three one-shot rewrite baselines."""
+    selected = [value.strip().lower() for value in strategies.split(",") if value.strip()]
+    try:
+        seed_values = [int(value.strip()) for value in seeds.split(",") if value.strip()]
+    except ValueError as exc:
+        console.print("[red]--seeds must be comma-separated integers.[/red]")
+        raise typer.Exit(code=2) from exc
+    if not seed_values:
+        console.print("[red]At least one seed is required.[/red]")
+        raise typer.Exit(code=2)
+    if len(seed_values) < 2:
+        console.print("[yellow]One seed cannot estimate run-to-run uncertainty; use at least two.[/yellow]")
+    if output_path.exists() and not force:
+        console.print(f"[red]Output exists: {output_path}. Pass --force to overwrite.[/red]")
+        raise typer.Exit(code=4)
+    try:
+        config = RemoverConfig(
+            provider=provider,
+            base_url=base_url,
+            api_key_env=api_key_env,
+            model=model,
+            target_accepted_steps=target_accepted,
+            max_proposals=max_proposals,
+        )
+        detector = load_detector_config(detector_config)
+        report = run_benchmark(
+            cases=read_cases(input_path),
+            detector=detector,
+            base_config=config,
+            strategies=selected,
+            seeds=seed_values,
+            input_price_per_million=input_price_per_million,
+            output_price_per_million=output_price_per_million,
+        )
+    except Exception as exc:
+        _print_failure(exc, prefix="Benchmark failed", debug_sensitive_errors=False)
+        raise typer.Exit(code=3) from exc
+    _atomic_write(output_path, json.dumps(report, indent=2, ensure_ascii=False) + "\n")
+    console.print(f"[green]Wrote benchmark report[/green] {output_path}")
 
 
 def _atomic_write(path: Path, content: str) -> None:

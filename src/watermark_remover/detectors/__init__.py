@@ -8,7 +8,12 @@ have scheme parameters (secret key, green-list hash, etc.).
 from .base import DetectionResult, Detector, VerificationStatus, verification_from_pair
 from .mock import MockZScoreDetector
 from .null import NullDetector
-from .schemes import ExpDetectorAdapter, KGWDetectorAdapter, UnigramDetectorAdapter
+from .schemes import (
+    ExpDetectorAdapter,
+    KGWDetectorAdapter,
+    UnigramDetectorAdapter,
+    load_huggingface_tokenizer,
+)
 
 __all__ = [
     "DetectionResult",
@@ -20,4 +25,5 @@ __all__ = [
     "KGWDetectorAdapter",
     "UnigramDetectorAdapter",
     "ExpDetectorAdapter",
+    "load_huggingface_tokenizer",
 ]

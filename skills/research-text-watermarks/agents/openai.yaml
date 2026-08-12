@@ -1,0 +1,4 @@
+interface:
+  display_name: "Research Text Watermarks"
+  short_description: "Inspect and test statistical text watermarks"
+  default_prompt: "Use $research-text-watermarks to inspect text and run the appropriate local rewrite or detector workflow."

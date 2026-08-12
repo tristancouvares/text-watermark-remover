@@ -1,5 +1,6 @@
 """Provider/key coupling and privacy-safe client failures."""
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -109,3 +110,48 @@ def test_sensitive_provider_cause_requires_explicit_opt_in(monkeypatch):
         client.complete(system="rewrite", user=secret)
     assert isinstance(exc_info.value.__cause__, UpstreamError)
     assert secret in str(exc_info.value.__cause__)
+
+
+def test_local_provider_needs_no_key(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("XAI_API_KEY", raising=False)
+    client = LLMClient(RemoverConfig(provider=Provider.LOCAL, dry_run=False))
+    assert client._key is None
+    assert client._client is None
+
+
+def test_local_provider_rejects_explicit_key():
+    cfg = RemoverConfig(provider=Provider.LOCAL, dry_run=False)
+    with pytest.raises(ProviderKeyError, match="does not accept"):
+        LLMClient(cfg, api_key="should-not-be-sent")
+
+
+def test_local_transport_sends_no_authorization_header(monkeypatch):
+    captured = {}
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self, limit):
+            return json.dumps(
+                {
+                    "choices": [{"message": {"content": "local result"}}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 3},
+                }
+            ).encode()
+
+    def fake_urlopen(request, timeout):
+        captured["headers"] = dict(request.header_items())
+        captured["url"] = request.full_url
+        return Response()
+
+    monkeypatch.setattr("watermark_remover.client.urllib.request.urlopen", fake_urlopen)
+    client = LLMClient(RemoverConfig(provider=Provider.LOCAL, dry_run=False))
+    assert client.complete(system="rewrite", user="private text") == "local result"
+    assert not any(name.lower() == "authorization" for name in captured["headers"])
+    assert captured["url"] == "http://127.0.0.1:11434/v1/chat/completions"
+    assert client.usage_snapshot().input_tokens == 10

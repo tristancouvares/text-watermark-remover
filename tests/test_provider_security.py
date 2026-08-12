@@ -76,3 +76,42 @@ def test_openai_key_not_used_for_xai(monkeypatch):
     cfg = RemoverConfig(provider=Provider.XAI, dry_run=False)
     with pytest.raises(ProviderKeyError):
         LLMClient(cfg)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost:11434/v1",
+        "http://127.0.0.1:8080/v1",
+        "http://[::1]:11434/v1",
+        "https://localhost:11434/v1",
+    ],
+)
+def test_local_accepts_exact_loopback(url):
+    cfg = RemoverConfig(provider=Provider.LOCAL, base_url=url, dry_run=True)
+    assert cfg.api_key_env is None
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://example.com/v1",
+        "https://localhost.attacker.example/v1",
+        "http://127.0.0.1.attacker.example/v1",
+        "http://user:secret@localhost:11434/v1",
+        "http://localhost:not-a-port/v1",
+        " http://localhost:11434/v1",
+    ],
+)
+def test_local_rejects_non_loopback_or_userinfo(url):
+    with pytest.raises(ValueError):
+        RemoverConfig(provider=Provider.LOCAL, base_url=url, dry_run=True)
+
+
+def test_local_rejects_api_key_env():
+    with pytest.raises(ValueError, match="does not accept"):
+        RemoverConfig(
+            provider=Provider.LOCAL,
+            api_key_env="LOCAL_KEY",
+            dry_run=True,
+        )

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { access, readFile } from "node:fs/promises";
 import test from "node:test";
 
 async function render() {
@@ -26,10 +26,10 @@ test("server-renders the production landing page", async () => {
 });
 
 test("privacy and fail-closed controls remain present", async () => {
-  const [page, route, hosting] = await Promise.all([
+  const [page, route, viteConfig] = await Promise.all([
     readFile(new URL("../app/page.tsx", import.meta.url), "utf8"),
     readFile(new URL("../app/api/rewrite/route.ts", import.meta.url), "utf8"),
-    readFile(new URL("../.openai/hosting.json", import.meta.url), "utf8"),
+    readFile(new URL("../vite.config.ts", import.meta.url), "utf8"),
   ]);
   assert.match(page, /not written to the application database/i);
   assert.match(page, /Rewritten · unverified/);
@@ -38,5 +38,9 @@ test("privacy and fail-closed controls remain present", async () => {
   assert.match(route, /RATE_LIMIT_SALT/);
   assert.match(route, /Number\.isFinite/);
   assert.match(route, /response_format/);
-  assert.equal(JSON.parse(hosting).d1, "DB");
+  assert.match(viteConfig, /const d1 = "DB"/);
+  await assert.rejects(
+    access(new URL("../.openai/hosting.json", import.meta.url)),
+    (error) => error?.code === "ENOENT",
+  );
 });

@@ -35,12 +35,17 @@ class Intensity(str, Enum):
 class Provider(str, Enum):
     """Known API providers. Each binds base_url + credential env var."""
 
+    LOCAL = "local"
     XAI = "xai"
     CUSTOM = "custom"
 
 
 # Provider → (default base_url, required api_key_env, allowed hostnames)
-PROVIDER_DEFAULTS: dict[Provider, tuple[str, str, frozenset[str]]] = {
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+PROVIDER_DEFAULTS: dict[Provider, tuple[str, str | None, frozenset[str]]] = {
+    Provider.LOCAL: ("http://127.0.0.1:11434/v1", None, LOOPBACK_HOSTS),
     Provider.XAI: ("https://api.x.ai/v1", "XAI_API_KEY", frozenset({"api.x.ai"})),
 }
 
@@ -57,7 +62,7 @@ class RemoverConfig:
 
     # --- Provider / API (explicit coupling; no cross-provider key fallback) ---
     provider: Provider = Provider.XAI
-    model: str = "grok-4.5"
+    model: str | None = None
     base_url: str | None = None
     """If None, taken from provider defaults. Overrides forbidden for known providers."""
 
@@ -71,6 +76,12 @@ class RemoverConfig:
     """Fixed proposal temperature for the whole run (not ramped by step)."""
 
     max_tokens: int = 8192
+
+    request_timeout_seconds: float = 120.0
+    """Per-request timeout passed to the OpenAI-compatible client."""
+
+    max_api_retries: int = 2
+    """Bounded SDK retries for timeouts, connection errors, and retryable statuses."""
 
     # --- Walk budget ---
     target_accepted_steps: int = 8
@@ -180,13 +191,17 @@ class RemoverConfig:
             _validate_base_url(self.base_url, allowed_hosts=None, provider="custom")
         else:
             default_url, default_env, allowed_hosts = PROVIDER_DEFAULTS[self.provider]
-            if self.api_key_env is None:
-                self.api_key_env = default_env
-            elif self.api_key_env != default_env:
-                raise ValueError(
-                    f"provider={self.provider.value} requires api_key_env={default_env!r}, "
-                    f"got {self.api_key_env!r}"
-                )
+            if self.provider == Provider.LOCAL:
+                if self.api_key_env is not None:
+                    raise ValueError("provider=local does not accept api_key_env")
+            else:
+                if self.api_key_env is None:
+                    self.api_key_env = default_env
+                elif self.api_key_env != default_env:
+                    raise ValueError(
+                        f"provider={self.provider.value} requires api_key_env={default_env!r}, "
+                        f"got {self.api_key_env!r}"
+                    )
             if self.base_url is None:
                 self.base_url = default_url
             else:
@@ -195,12 +210,22 @@ class RemoverConfig:
                     self.base_url,
                     allowed_hosts=allowed_hosts,
                     provider=self.provider.value,
+                    allow_http_loopback=self.provider == Provider.LOCAL,
                 )
+
+        if self.model is None:
+            self.model = "llama3.2" if self.provider == Provider.LOCAL else "grok-4.5"
+        if not isinstance(self.model, str) or not self.model.strip():
+            raise ValueError("model must not be empty")
 
         if not (0.0 <= self.temperature <= 2.0):
             raise ValueError("temperature must be in [0, 2]")
         if self.max_tokens < 1:
             raise ValueError("max_tokens must be >= 1")
+        if not (1.0 <= self.request_timeout_seconds <= 600.0):
+            raise ValueError("request_timeout_seconds must be in [1, 600]")
+        if not (0 <= self.max_api_retries <= 10):
+            raise ValueError("max_api_retries must be in [0, 10]")
         if self.target_accepted_steps < 1:
             raise ValueError("target_accepted_steps must be >= 1")
         if self.max_proposals < 1:
@@ -244,15 +269,28 @@ def _validate_base_url(
     *,
     allowed_hosts: frozenset[str] | None,
     provider: str,
+    allow_http_loopback: bool = False,
 ) -> None:
+    if url != url.strip() or any(ord(char) < 32 for char in url):
+        raise ValueError(f"base_url contains whitespace/control characters (provider={provider})")
     parsed = urlparse(url)
-    if parsed.scheme != "https":
-        raise ValueError(f"base_url must use https (provider={provider})")
     if parsed.username or parsed.password:
         raise ValueError(f"base_url must not contain userinfo (provider={provider})")
     host = (parsed.hostname or "").lower()
     if not host:
         raise ValueError(f"base_url missing hostname (provider={provider})")
+    try:
+        parsed.port
+    except ValueError as exc:
+        raise ValueError(f"base_url has an invalid port (provider={provider})") from exc
+    if parsed.scheme != "https":
+        if not (allow_http_loopback and parsed.scheme == "http" and host in LOOPBACK_HOSTS):
+            raise ValueError(
+                f"base_url must use https; http is allowed only for the explicit "
+                f"local provider on {sorted(LOOPBACK_HOSTS)} (provider={provider})"
+            )
+    if parsed.query or parsed.fragment:
+        raise ValueError(f"base_url must not contain query or fragment (provider={provider})")
     if allowed_hosts is not None:
         if host not in allowed_hosts:
             raise ValueError(

@@ -1,0 +1,24 @@
+name: Feature request
+description: Propose a scoped improvement to the statistical-text research toolkit.
+title: "[Feature]: "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Research or user problem
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+    validations:
+      required: true
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope check
+      options:
+        - label: This stays focused on statistical text watermarks, not broad document metadata removal.
+          required: true

@@ -1,4 +1,4 @@
-# Runtime deps (mirrors pyproject.toml). Prefer: pip install -e .
+# Runtime deps (mirrors pyproject.toml). Prefer: pip install .
 openai>=1.40.0
 python-dotenv>=1.0.0
 rich>=13.7.0

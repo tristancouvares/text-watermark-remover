@@ -1,0 +1,36 @@
+name: Detector backend
+description: Propose or contribute a keyed statistical watermark detector.
+title: "[Detector]: "
+labels: [detector]
+body:
+  - type: input
+    id: scheme
+    attributes:
+      label: Scheme and paper/reference implementation
+    validations:
+      required: true
+  - type: textarea
+    id: parameters
+    attributes:
+      label: Required generation-time parameters
+      description: Name key, tokenizer, vocabulary, threshold, and seeding inputs; never paste a production key.
+    validations:
+      required: true
+  - type: textarea
+    id: parity
+    attributes:
+      label: Reference parity evidence
+      description: Describe fixtures that show matching token IDs, scores, and decisions.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Contribution checklist
+      options:
+        - label: The backend fails closed when parameters or dependencies are missing.
+          required: true
+        - label: The source license permits integration and is attributed.
+          required: true
+        - label: Tests use synthetic/non-secret keys and data.
+          required: true

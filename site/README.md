@@ -1,6 +1,21 @@
 # Signal Shift web
 
-The v0.3.0 responsive web interface for `text-watermark-remover`.
+The v0.3.0 responsive hosted-web experiment for `text-watermark-remover`.
+
+**Deployment is intentionally disabled.** This code is retained for development
+and regression tests, but the supported no-cost interface is now the loopback
+Python app:
+
+```bash
+watermark-remove app
+```
+
+That path uses Ollama without a paid API key and never sends text to this web
+project.
+
+The former `.openai/hosting.json` project binding has been removed to prevent an
+accidental redeploy and to keep the private hosting project identifier out of
+the release.
 
 ## What it does
 

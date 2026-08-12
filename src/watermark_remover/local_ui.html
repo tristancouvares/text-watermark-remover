@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Signal Shift — Local</title>
+  <style>
+    :root { color-scheme: dark; --ink:#f5f1e8; --muted:#a7a29a; --line:#34312d; --accent:#ff6b45; --panel:#171614; }
+    * { box-sizing: border-box; }
+    body { margin:0; min-height:100vh; background:#0d0c0b; color:var(--ink); font:16px/1.5 ui-sans-serif,system-ui,-apple-system,sans-serif; }
+    main { width:min(1080px,calc(100% - 32px)); margin:0 auto; padding:44px 0 64px; }
+    header { display:flex; align-items:center; justify-content:space-between; gap:20px; margin-bottom:34px; }
+    h1 { font-size:clamp(28px,5vw,48px); letter-spacing:-.045em; margin:0; }
+    .local { color:#7ee2a8; border:1px solid #275b3d; border-radius:999px; padding:6px 10px; font-size:13px; }
+    .lede { color:var(--muted); max-width:720px; margin:-20px 0 26px; }
+    .grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+    .panel { background:var(--panel); border:1px solid var(--line); border-radius:18px; padding:18px; }
+    label { display:block; font-size:13px; color:var(--muted); margin-bottom:8px; }
+    textarea,input,select { width:100%; color:var(--ink); background:#0d0c0b; border:1px solid var(--line); border-radius:10px; padding:12px; font:inherit; }
+    textarea { min-height:380px; resize:vertical; }
+    .controls { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:16px 0; }
+    .prompt { margin-top:12px; display:none; }
+    button { width:100%; border:0; border-radius:11px; padding:13px 18px; font-weight:750; font-size:16px; cursor:pointer; color:#160a06; background:var(--accent); }
+    button:disabled { opacity:.55; cursor:wait; }
+    .status { min-height:24px; margin:12px 0 0; color:var(--muted); font-size:14px; }
+    .status.bad { color:#ff9a83; } .status.good { color:#7ee2a8; }
+    .meta { display:flex; gap:12px; flex-wrap:wrap; color:var(--muted); font-size:13px; margin-top:10px; }
+    .notice { margin-top:16px; color:var(--muted); font-size:13px; }
+    @media (max-width:760px) { .grid { grid-template-columns:1fr; } textarea { min-height:280px; } header { align-items:flex-start; } }
+  </style>
+</head>
+<body>
+<main>
+  <header><h1>Signal Shift</h1><span class="local">● LOCAL ONLY</span></header>
+  <p class="lede">A quality-gated research rewriter. The browser talks only to this computer; Ollama does the model work locally. Rewriting alone is not proof that a statistical watermark was removed.</p>
+  <div class="controls">
+    <div><label for="model">Local model</label><input id="model" autocomplete="off"></div>
+    <div><label for="mode">Mode</label><select id="mode"><option value="heuristic">Quick rewrite</option><option value="paper">Paper span walk</option></select></div>
+  </div>
+  <div class="prompt" id="prompt-wrap"><label for="prompt">Original generation prompt (required for paper mode)</label><textarea id="prompt" style="min-height:100px"></textarea></div>
+  <div class="grid">
+    <section class="panel"><label for="source">Original text</label><textarea id="source" placeholder="Paste text here…"></textarea></section>
+    <section class="panel"><label for="output">Rewritten text</label><textarea id="output" readonly placeholder="Your result will appear here."></textarea><div class="meta" id="meta"></div></section>
+  </div>
+  <button id="run" type="button">Rewrite locally</button>
+  <div class="status" id="status">Checking the local model…</div>
+  <p class="notice">No telemetry, upload, account, or paid API key. Keep this window open only while the terminal says Signal Shift is running. For measured before/after verification, use a configured KGW, Unigram, or EXP detector through the CLI.</p>
+</main>
+<script nonce="__CSP_NONCE__">
+const token=__CSRF_TOKEN__, defaultModel=__DEFAULT_MODEL__;
+const $=id=>document.getElementById(id), status=$('status'), run=$('run'), mode=$('mode');
+$('model').value=defaultModel;
+mode.addEventListener('change',()=>{$('prompt-wrap').style.display=mode.value==='paper'?'block':'none';});
+fetch('/api/status',{cache:'no-store'}).then(r=>r.json()).then(s=>{
+  if(!s.reachable){ status.className='status bad'; status.textContent='Ollama is not reachable. Start Ollama, then refresh this page.'; }
+  else if(!s.model_available){ status.className='status bad'; status.textContent=`Connected, but ${s.model} is not installed. Run: ollama pull ${s.model}`; }
+  else { status.className='status good'; status.textContent=`Ready — ${s.model} is available locally.`; }
+}).catch(()=>{status.className='status bad';status.textContent='Could not check the local model.'});
+run.addEventListener('click',async()=>{
+  const text=$('source').value;
+  if(!text.trim()){status.className='status bad';status.textContent='Paste some text first.';return;}
+  run.disabled=true; status.className='status'; status.textContent='Rewriting and checking quality locally…'; $('meta').textContent='';
+  try {
+    const response=await fetch('/api/rewrite',{method:'POST',headers:{'Content-Type':'application/json','X-Signal-Shift-Token':token},body:JSON.stringify({text,model:$('model').value,mode:mode.value,prompt:$('prompt').value})});
+    const data=await response.json(); if(!response.ok) throw new Error(data.error||'Request failed');
+    $('output').value=data.rewritten; $('meta').textContent=`${data.accepted_transitions} accepted · ${data.proposal_count} proposals · ${data.verification_status}`;
+    status.className='status good';status.textContent='Finished locally. Result remains unverified unless a real detector was attached.';
+  } catch(error) { status.className='status bad'; status.textContent=error.message; }
+  finally { run.disabled=false; }
+});
+</script>
+</body>
+</html>
